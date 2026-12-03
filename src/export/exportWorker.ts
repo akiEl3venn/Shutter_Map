@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import type { MapComposition, Mask } from '../contracts.ts';
 import { drawOverlay } from '../map/composite.ts';
-import { drawMask, maskBounds } from '../map/mask.ts';
+import { maskBounds, visitMaskStrips } from '../map/mask.ts';
 import { encodeImage } from './encode.ts';
 import { exportFormats, type ExportFormat } from './formats.ts';
 
@@ -32,14 +32,11 @@ function compose({ photo, layer, composition, mask, format }: ExportJob) {
   layer.close();
   const box = maskBounds(mask, width, height);
   if (box) {
-    const cut = new OffscreenCanvas(box.width, box.height);
-    const cutCtx = cut.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' });
-    if (!cutCtx) throw new Error('canvas-unavailable');
-    drawMask(cutCtx, mask, 1, [box.x, box.y]);
-    cutCtx.globalCompositeOperation = 'source-in';
-    cutCtx.drawImage(photo, -box.x, -box.y);
-    ctx.drawImage(cut, box.x, box.y);
-    cut.width = cut.height = 0;
+    visitMaskStrips(mask, 1, [box.x, box.y], box.width, box.height, (cut, y, rows) => {
+      cut.globalCompositeOperation = 'source-in';
+      cut.drawImage(photo, box.x, box.y + y, box.width, rows, 0, 0, box.width, rows);
+      ctx.drawImage(cut.canvas, 0, 0, box.width, rows, box.x, box.y + y, box.width, rows);
+    });
   }
   photo.close();
   return { canvas, ctx };

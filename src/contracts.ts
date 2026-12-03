@@ -8,15 +8,30 @@ export type Point = readonly [x: ImagePixels, y: ImagePixels];
 /** A curve arrives along the incoming handle and leaves along the outgoing handle. */
 export interface PenPoint { at: Point; in?: Point; out?: Point }
 /** Feather spans both sides of the outline, half on each side. */
-interface MaskOpBase { mode: 'add' | 'erase'; featherPx: ImagePixels }
-export type MaskOp = MaskOpBase & (
+export type MaskMode = 'add' | 'subtract' | 'intersect';
+export interface MaskRect { x: number; y: number; width: number; height: number }
+export interface MaskPrompt { x: number; y: number; positive: boolean }
+interface MaskOpBase { mode: MaskMode; featherPx: ImagePixels }
+type MaskGeometry =
   | { tool: 'pen'; points: readonly PenPoint[] }
   | { tool: 'lasso'; points: readonly Point[] }
   /** Brush diameter at half opacity. */
-  | { tool: 'brush'; points: readonly Point[]; sizePx: ImagePixels });
+  | { tool: 'brush'; points: readonly Point[]; sizePx: ImagePixels }
+  /** Rings use interleaved original-photo x/y. A negative candidate means the model's preferred candidate. */
+  | { tool: 'smart'; rings: readonly Float32Array[]; prompts: readonly MaskPrompt[]; box?: MaskRect; candidate: number;
+      view: MaskRect; selection?: { region: MaskRect; hint?: MaskRect; slot: 'view' | 'crop' }; candidateOrder?: readonly number[] };
+export type MaskOp = MaskOpBase & MaskGeometry & { id: number; inverted: boolean };
+export type DraftMaskOp = MaskOpBase & MaskGeometry & { id?: number; inverted?: boolean };
+export interface MaskLayer {
+  id: number;
+  name: string;
+  hidden: boolean;
+  inverted: boolean;
+  components: readonly MaskOp[];
+}
 /** Replay in order in oriented photo pixels. Opaque areas place the photo in front of the map.
  * Keep only in page memory, like the photo itself. Never persist, transmit, log or include in errors. */
-export type Mask = readonly MaskOp[];
+export type Mask = readonly MaskLayer[];
 /** Terrain/contours are excluded from the current product scope. */
 export type LayerId = 'roads' | 'hiking' | 'water' | 'places';
 /** `roads.kind`; classified at build time by data/roads.yml. */

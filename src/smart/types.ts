@@ -1,0 +1,11 @@
+export type Region = { x: number; y: number; width: number; height: number };
+export type Prompt = { x: number; y: number; positive: boolean };
+export type Backend = 'wasm' | 'webgpu';
+export type Slot = 'view' | 'crop';
+export type Crop = (region: Region, width: number, height: number) => Promise<ImageBitmap>;
+export type Prediction = { mask: Uint8Array; width: number; height: number; scores:number[]; selected:number; softLogits:Float32Array };
+export type Reply = { id:number; ok:boolean; error?:string; kind?:string; rings?:Float32Array[] } & Partial<Prediction>;
+export type Request = (message:Record<string,unknown>, transfer?:Transferable[]) => Promise<Reply>;
+export type Selection = {region:Region; hint?:Region; slot:Slot};
+export type SmartGeometry = {tool:'smart'; rings:readonly Float32Array[]; prompts:readonly Prompt[]; box?:Region; candidate:number; view:Region;
+  selection?:Selection; candidateOrder?:readonly number[]};

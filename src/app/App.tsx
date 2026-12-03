@@ -21,6 +21,9 @@ import { useMapPreview } from './useMapPreview.ts';
 import { exportFormats, type ExportFormat } from '../export/formats.ts';
 import { useExport } from './useExport.ts';
 import { useMasks } from './useMasks.ts';
+import { MaskPanel } from './MaskPanel.tsx';
+import { useSmartMasks } from './useSmartMasks.ts';
+import { SmartToolbar } from './SmartToolbar.tsx';
 import { MaskToolbar } from './MaskToolbar.tsx';
 import { MaskZoomStatus } from './maskZoomStatus.ts';
 
@@ -47,7 +50,9 @@ export function App() {
   const dragDepth = useRef(0);
   const { editor, drawn, edit } = useComposition(photo, location);
   const map = useMapPreview(photo, preview, drawn);
-  const { masks, editMasks } = useMasks(photo);
+  const { masks, editMasks: dispatchMasks } = useMasks(photo);
+  const smart = useSmartMasks(photo, masks, dispatchMasks);
+  const editMasks = smart.edit;
   const exporter = useExport(photo, drawn, map.exportLayer, masks.mask);
   const previewArea = useRef<HTMLElement>(null);
   const [zoomStatus] = useState(() => new MaskZoomStatus());
@@ -270,7 +275,7 @@ export function App() {
       <div className="workspace" aria-busy={loading}>
         <div className="stage">
           <section ref={previewArea} className="preview-area" aria-label={strings.previewLabel}>
-            <PhotoCanvas preview={preview} photo={photo} overlay={map.overlay} composition={editor?.composition ?? null} drawn={drawn}
+            <PhotoCanvas smartSession={smart.session} smartGesture={smart.gesture} preview={preview} photo={photo} overlay={map.overlay} composition={editor?.composition ?? null} drawn={drawn}
               masks={masks} editMasks={editMasks} edit={edit} zoomStatus={zoomStatus}
               picking={!!picking} placeCustom={coordinate => {
                 if (!picking) return;
@@ -289,7 +294,13 @@ export function App() {
             {picking ? <div className="custom-picking">
               <span role="status">{strings.customPicking}</span>
               <button type="button" className="secondary" onClick={cancelPick}>{strings.customCancel}</button>
-            </div> : masks.editing ? <MaskToolbar state={masks} edit={editMasks} zoomStatus={zoomStatus} /> : <>
+            </div> : masks.editing ? (masks.tools.tool === 'smart' && smart.session
+              ? <SmartToolbar state={masks} edit={editMasks} zoomStatus={zoomStatus} session={smart.session}
+                  gesture={smart.gesture} finish={smart.finish} clearPoints={smart.clearPoints} retryInference={smart.retryInference} />
+              : <MaskToolbar state={masks} edit={editMasks} zoomStatus={zoomStatus}>
+                  {masks.tools.tool === 'smart' && (smart.failed
+                    ? <button type="button" onClick={smart.retry}>重新加载智能工具</button> : <span role="status">正在打开智能工具…</span>)}
+                </MaskToolbar>) : <>
               <div className="export-controls">
                 <label>{strings.exportFormat}
                   <select value={exporter.format} disabled={busy}
@@ -389,17 +400,19 @@ export function App() {
               if (picking && action.type === 'layer' && action.layer === 'places' && !action.value) cancelPick();
               edit(action);
             }} />}
-          {photo && editor && drawn && <section className="mask-panel" aria-labelledby="mask-title">
+          {photo && editor && drawn && (masks.editing
+            ? <MaskPanel state={masks} edit={editMasks} />
+            : <section className="mask-panel" aria-labelledby="mask-title">
             <h2 id="mask-title">{strings.maskTitle}</h2>
             <p className="muted">{strings.maskNote}</p>
             <button type="button" aria-pressed={masks.editing} onClick={() => {
               if (picking) cancelPick();
-              editMasks({ type: masks.editing ? 'finish' : 'start' });
-              if (!masks.editing) previewArea.current?.scrollIntoView({ block: 'nearest' });
-            }}>{masks.editing ? strings.maskDone : strings.maskStart}</button>
+              editMasks({ type: 'start' });
+              previewArea.current?.scrollIntoView({ block: 'nearest' });
+            }}>{strings.maskStart}</button>
             {masks.mask.length > 0 && <button type="button" className="secondary"
               onClick={() => editMasks({ type: 'clear' })}>{strings.maskClear}</button>}
-          </section>}
+          </section>)}
           <div className="status-area">
             <p className="status" role="status">{loading ? loadingMessage : error ? '' : photo ? strings.loaded : strings.waiting}</p>
             {error && <p className="error" role="alert">{error}</p>}

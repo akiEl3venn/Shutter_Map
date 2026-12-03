@@ -43,11 +43,12 @@ export function useMaskCanvas(state: MaskState, dispatch: (action: MaskAction) =
     gesture.current = null;
     hover.current = null;
     if (active && canvas.current?.hasPointerCapture(active.id)) canvas.current.releasePointerCapture(active.id);
-  }, [state.editing, state.tools.tool, preview, canvas]);
+  }, [state.editing, state.tools.tool, state.selectedMaskId, preview, canvas]);
   useLayoutEffect(() => {
     if (!state.editing) return;
     function keydown(e: KeyboardEvent) {
-      if (typing(e.target)) return;
+      if (e.defaultPrevented || typing(e.target)) return;
+      if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('button,summary,a')) return;
       const action = shortcut(e, state);
       if (action) {
         e.preventDefault();
@@ -65,7 +66,7 @@ export function useMaskCanvas(state: MaskState, dispatch: (action: MaskAction) =
       px: 1 / viewScale(view.current, frame) };
   }
   function down(e: Event) {
-    if (!preview || e.button !== 0 || gesture.current) return;
+    if (!preview || e.button !== 0 || gesture.current || state.tools.tool === 'smart') return;
     const {point, px} = where(e);
     const p = clampPoint(point, state.photo);
     const {tool, mode, sizePx, featherPx} = state.tools;
@@ -153,16 +154,18 @@ export function useMaskCanvas(state: MaskState, dispatch: (action: MaskAction) =
     if (gesture.current?.kind === 'pen') dispatch({type: 'undoPoint'});
     if (gesture.current) cancel(gesture.current.id);
   }
-  function draw(ctx: CanvasRenderingContext2D, width: number, height: number, px: number, detail?: MaskDetail) {
+  function draw(ctx: CanvasRenderingContext2D, width: number, height: number, px: number, detail?: MaskDetail,
+    visibleMask = state.mask) {
     const active = gesture.current;
     const stroke = active?.kind === 'stroke' ? active.op : null;
     const brush = stroke?.tool === 'brush' ? stroke : null;
-    if (preview && (state.mask.length || brush)) {
+    if (preview && (visibleMask.length || brush)) {
       const tinted = state.editing && state.tools.show;
-      if (brush || !detail?.drawMask(ctx, state.mask, tinted)) {
+      const selection = { maskId: state.selectedMaskId, opId: state.selectedOpId, insertAfterId: state.insertAfterId };
+      if (brush || !detail?.drawMask(ctx, visibleMask, tinted, selection)) {
         if (cached.current?.preview !== preview) cached.current = new MaskPreview(preview);
         const cache = cached.current;
-        cache.update(state.mask, brush, preview.width / width, tinted);
+        cache.update(visibleMask, brush, preview.width / width, tinted, undefined, selection);
         ctx.drawImage(cache.shown.canvas, 0, 0, width, height);
         if (tinted) ctx.drawImage(cache.tint.canvas, 0, 0, width, height);
       }

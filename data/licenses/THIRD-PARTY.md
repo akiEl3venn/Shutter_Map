@@ -54,3 +54,9 @@ This separation supports replacing and relinking the LGPL library. Preserve thes
 - [jSquash release codec build recipe](https://github.com/jamsinclair/jSquash/blob/1b1964194611ece3ec984ab91c04726d1088f05e/packages/jxl/codec/Makefile).
 
 All codec assets are served by this application. No photo bytes or metadata are sent to these upstream projects.
+
+## Smart selection
+
+SAM 2.1 Hiera Base Plus is distributed under Apache-2.0 by Meta Platforms, Inc. and affiliates. The FP16 and quantized INT8 ONNX graphs and their external weights come from the ONNX Community conversion of Meta's original checkpoint. The production build includes the client and runtime. Model files are supplied separately under a versioned same-origin path. [Original checkpoint](https://huggingface.co/facebook/sam2.1-hiera-base-plus) · [ONNX conversion](https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX) · [License](./SAM2-LICENSE)
+
+ONNX Runtime Web 1.31.1 is distributed under the MIT License, copyright Microsoft Corporation. Its JavaScript and WebAssembly files for WebGPU/JSPI and single-threaded WASM ship with the application. [ONNX Runtime source](https://github.com/microsoft/onnxruntime) · [License](./ONNX-Runtime-LICENSE)

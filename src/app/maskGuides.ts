@@ -1,16 +1,18 @@
-import type { MaskOp, PenPoint, Point } from '../contracts.ts';
+import type { DraftMaskOp, PenPoint, Point } from '../contracts.ts';
 import { penPath, polyline } from '../map/mask.ts';
 import type { MaskState } from './maskEditor.ts';
 
-export type Stroke = Extract<MaskOp, { tool: 'brush' | 'lasso' }> & { points: Point[] };
+export type Stroke = Extract<DraftMaskOp, { tool: 'brush' | 'lasso' }> & { points: Point[] };
 export type PenHit = 'close' | { opIndex: number; pointIndex: number; start: Point } | null;
 
 export function penHit(state: MaskState, point: Point, radius: number): PenHit {
   const near = (p: Point) => Math.hypot(p[0] - point[0], p[1] - point[1]) <= radius;
   if (state.penDraft.length >= 3 && near(state.penDraft[0].at)) return 'close';
-  for (let opIndex = state.mask.length - 1; opIndex >= 0; opIndex--) {
-    const op = state.mask[opIndex];
-    if (op.tool !== 'pen') continue;
+  const group = state.mask.find(layer => layer.id === state.selectedMaskId);
+  if (!group || group.hidden || state.insertAfterId != null || state.penDraft.length) return null;
+  for (let opIndex = group.components.length - 1; opIndex >= 0; opIndex--) {
+    const op = group.components[opIndex];
+    if (op.tool !== 'pen' || (state.selectedOpId != null && op.id !== state.selectedOpId)) continue;
     for (let i = op.points.length - 1; i >= 0; i--) {
       if (near(op.points[i].at)) return {opIndex, pointIndex: i, start: op.points[i].at};
     }
@@ -51,7 +53,12 @@ export function drawGuides(ctx: CanvasRenderingContext2D, state: MaskState, stro
     });
   }
   if (state.tools.tool === 'pen') {
-    for (const op of state.mask) if (op.tool === 'pen') pen(op.points, true);
+    const group = state.mask.find(layer => layer.id === state.selectedMaskId);
+    if (group && !group.hidden && state.insertAfterId == null && !state.penDraft.length) {
+      for (const op of group.components) {
+        if (op.tool === 'pen' && (state.selectedOpId == null || op.id === state.selectedOpId)) pen(op.points, true);
+      }
+    }
     const draft = state.penDraft;
     const last = draft.at(-1);
     if (last) {

@@ -8,6 +8,7 @@ export interface DetailCrop extends Region { image: ImageBitmap }
 /** The original stays off the screen canvas. Only an asynchronously resized visible crop is uploaded. */
 export class MaskDetail {
   private original?: ImageBitmap;
+  private source?: Promise<ImageBitmap>;
   private loading = false;
   private disposed = false;
   failed = false;
@@ -28,6 +29,19 @@ export class MaskDetail {
     this.redraw = redraw;
   }
 
+  private getSource() {
+    return this.source ??= decodeImage(this.photo.file, this.photo.exifOrientation).then(({ bitmap }) => {
+      if (this.disposed) { bitmap.close(); throw new Error('photo-closed'); }
+      this.original = bitmap;
+      return bitmap;
+    }).catch(error => { this.source = undefined; throw error; });
+  }
+
+  async modelCrop(rect: Omit<Region, 'scale'>, width: number, height: number) {
+    return createImageBitmap(await this.getSource(), rect.x, rect.y, rect.width, rect.height,
+      { resizeWidth: width, resizeHeight: height, resizeQuality: 'low' });
+  }
+
   view(left: number, top: number, right: number, bottom: number, scale: number) {
     const x = Math.max(0, Math.floor(left)), y = Math.max(0, Math.floor(top));
     const width = Math.min(this.photo.orientedWidthPx, Math.ceil(right)) - x;
@@ -41,11 +55,7 @@ export class MaskDetail {
     if (this.original) this.schedule();
     else if (!this.loading) {
       this.loading = true;
-      void decodeImage(this.photo.file, this.photo.exifOrientation).then(({ bitmap }) => {
-        if (this.disposed) { bitmap.close(); return; }
-        this.original = bitmap;
-        this.schedule();
-      }, () => this.failure());
+      void this.getSource().then(() => { if (!this.disposed) this.schedule(); }, () => this.failure());
     }
   }
   private failure() {
@@ -71,7 +81,7 @@ export class MaskDetail {
   }
 
   /** Reuse the crop's native pixel grid for the foreground; freehand strokes use the instant preview instead. */
-  drawMask(ctx: CanvasRenderingContext2D, mask: Mask, tinted: boolean) {
+  drawMask(ctx: CanvasRenderingContext2D, mask: Mask, tinted: boolean, selection?: Parameters<MaskPreview['update']>[5]) {
     const crop = this.crop;
     if (!crop || !mask.length) return false;
     if (!this.foreground) {
@@ -88,7 +98,7 @@ export class MaskDetail {
     }
     if (!this.maskReady) return false;
     const origin: Point = [crop.x, crop.y];
-    this.foreground.update(mask, null, crop.image.width / crop.width, tinted, origin);
+    this.foreground.update(mask, null, crop.image.width / crop.width, tinted, origin, selection);
     ctx.drawImage(this.foreground.shown.canvas, crop.x, crop.y, crop.width, crop.height);
     if (tinted) ctx.drawImage(this.foreground.tint.canvas, crop.x, crop.y, crop.width, crop.height);
     return true;
@@ -106,5 +116,6 @@ export class MaskDetail {
     this.invalidate();
     this.original?.close();
     this.original = undefined;
+    this.source = undefined;
   }
 }

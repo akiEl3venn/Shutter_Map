@@ -6,8 +6,11 @@ import { strings } from './strings.ts';
 import { useMaskCanvas } from './useMaskCanvas.ts';
 import type { MaskAction, MaskState } from './maskEditor.ts';
 import { photoToLonLat } from '../map/layerGeometry.ts';
-import { FIT, centerOf, clampView, toPhoto, viewScale, type MaskView } from './maskView.ts';
+import { FIT, centerOf, clampView, fitScale, toPhoto, viewScale, type MaskView } from './maskView.ts';
 import type { MaskZoomStatus } from './maskZoomStatus.ts';
+import { useSmartCanvas } from './useSmartCanvas.ts';
+import type { SmartGesture } from './smartObjects.ts';
+import type { SmartSession } from '../smart/session.ts';
 import { MaskDetail } from './maskDetail.ts';
 import { useMaskNavigation } from './useMaskNavigation.ts';
 
@@ -22,7 +25,9 @@ type Point = readonly [number, number];
 type Drag = { id: number; from: Point; start: MapComposition; moved: boolean };
 
 export function PhotoCanvas({ preview, photo, overlay, composition, drawn, edit, choosePoint, masks, editMasks,
-  zoomStatus, picking, placeCustom }: {
+  zoomStatus, picking, placeCustom, smartSession, smartGesture }: {
+  smartSession?: SmartSession;
+  smartGesture: (input: SmartGesture) => void;
   preview: ImageBitmap | null;
   photo: PhotoSession | null;
   overlay: Overlay | null;
@@ -45,6 +50,7 @@ export function PhotoCanvas({ preview, photo, overlay, composition, drawn, edit,
   const [dragging, setDragging] = useState(false);
   const interactive = !picking && !masks.editing && !!composition && !!drawn && !!photo && overlay?.photo === photo;
   const view = useRef<MaskView>(FIT);
+  const previousFit = useRef<number | undefined>(undefined);
   const detail = useRef<MaskDetail | undefined>(undefined);
   const pick = useRef<{id: number; from: Point; moved: boolean} | null>(null);
   const maskCanvas = useMaskCanvas(masks, editMasks, preview, redraw, canvasRef, view);
@@ -53,9 +59,11 @@ export function PhotoCanvas({ preview, photo, overlay, composition, drawn, edit,
     return { widthCss: r.width, heightCss: r.height, photo: {
       widthPx: photo!.orientedWidthPx, heightPx: photo!.orientedHeightPx } };
   }
-  const nav = useMaskNavigation(masks.editing, canvasRef, view, frame, redraw, zoomStatus, maskCanvas.interrupt);
+  const smart = useSmartCanvas(smartSession, masks, photo, redraw, canvasRef, view, detail, smartGesture);
+  const nav = useMaskNavigation(masks.editing, canvasRef, view, frame, redraw, zoomStatus, () => { smart.cancel(); maskCanvas.interrupt(); });
   useLayoutEffect(() => {
     view.current = FIT;
+    previousFit.current = undefined;
     if (masks.editing && photo) detail.current = new MaskDetail(photo, () => redraw.current());
     return () => { detail.current?.dispose(); detail.current = undefined; };
   }, [photo, masks.editing]);
@@ -124,6 +132,13 @@ export function PhotoCanvas({ preview, photo, overlay, composition, drawn, edit,
       ctx.clearRect(0, 0, w, h);
       if (!preview || !photo) return;
       const f = { widthCss: width, heightCss: height, photo: { widthPx: photo.orientedWidthPx, heightPx: photo.orientedHeightPx } };
+      const fit = fitScale(f);
+      // Toolbars and side panels may resize the canvas when candidates appear. Keep
+      // the on-screen pixels per source pixel and the focused point stable while zoomed.
+      if (view.current.zoom !== 1 && previousFit.current && previousFit.current !== fit) {
+        view.current = { ...view.current, zoom: view.current.zoom * previousFit.current / fit };
+      }
+      previousFit.current = fit;
       view.current = clampView(view.current, f);
       const fitted = view.current.zoom === 1, cssScale = viewScale(view.current, f);
       const scale = fitted ? Math.min(w / f.photo.widthPx, h / f.photo.heightPx) : cssScale * dpr;
@@ -149,11 +164,13 @@ export function PhotoCanvas({ preview, photo, overlay, composition, drawn, edit,
         drawOverlay(ctx, overlay.bitmap, overlay.composition, drawn);
         ctx.restore();
       }
-      maskCanvas.draw(ctx, photo.orientedWidthPx, photo.orientedHeightPx, dpr / scale, fine);
+      smart.observe(f);
+      maskCanvas.draw(ctx, photo.orientedWidthPx, photo.orientedHeightPx, dpr / scale, fine, smart.mask());
+      smart.draw(ctx, dpr / scale);
       if (masks.editing) nav.cursor();
     };
     redraw.current();
-  }, [preview, photo, overlay, drawn, masks, zoomStatus]);
+  }, [preview, photo, overlay, drawn, masks, zoomStatus, smartSession, smartGesture]);
 
   useLayoutEffect(() => {
     const draw = () => redraw.current();
@@ -171,7 +188,7 @@ export function PhotoCanvas({ preview, photo, overlay, composition, drawn, edit,
       cursor: masks.editing || picking ? 'crosshair' : dragging ? 'grabbing' : hover ? 'grab' : undefined }}
     onPointerEnter={() => { nav.over.current = true; }}
     onPointerDown={e => {
-      if (masks.editing) { if (!nav.down(e)) maskCanvas.down(e); return; }
+      if (masks.editing) { if (!nav.down(e) && !smart.down(e)) maskCanvas.down(e); return; }
       if (picking) {
         if (e.button === 0 && !pick.current) {
           // A touch otherwise synthesizes mousedown after pointerup and steals the name field's new focus.
@@ -188,13 +205,13 @@ export function PhotoCanvas({ preview, photo, overlay, composition, drawn, edit,
       drag.current = { id: e.pointerId, from, start: composition!, moved: false };
       setDragging(true);
     }}
-    onPointerMove={e => { if (!masks.editing) move(e); else if (!nav.move(e)) maskCanvas.move(e); }}
-    onPointerUp={e => { if (!masks.editing) move(e, true); else if (!nav.end(e)) maskCanvas.move(e, true); }}
+    onPointerMove={e => { if (!masks.editing) move(e); else if (!nav.move(e) && !smart.move(e)) maskCanvas.move(e); }}
+    onPointerUp={e => { if (!masks.editing) move(e, true); else if (!nav.end(e) && !smart.up(e)) maskCanvas.move(e, true); }}
     onPointerLeave={() => { nav.over.current = false; if (masks.editing) maskCanvas.leave(); else setHover(false); }}
-    onPointerCancel={e => { nav.end(e); maskCanvas.cancel(e.pointerId); pick.current = null; }}
+    onPointerCancel={e => { smart.cancel(); nav.end(e); maskCanvas.cancel(e.pointerId); pick.current = null; }}
     onLostPointerCapture={e => {
       if (picking) { pick.current = null; return; }
-      if (masks.editing) { nav.end(e); maskCanvas.cancel(e.pointerId); return; }
+      if (masks.editing) { smart.cancel(); nav.end(e); maskCanvas.cancel(e.pointerId); return; }
       const d = drag.current;
       if (!d) return;
       if (d.moved && composition) choosePoint(composition.geographicCenter);
